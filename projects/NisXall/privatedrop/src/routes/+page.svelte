@@ -19,6 +19,7 @@
   let active = $state<number>();
   let preview = $state(false);
   let understood = $state(false);
+  let drawing = $state(false);
   const pending = $derived(pendingIds(findings).length);
   const failed = $derived(results.some((r) => r.state === 'Failed'));
 
@@ -36,6 +37,7 @@
       await job();
       message = '';
     } catch (error) {
+      if (import.meta.env.DEV) console.error(error);
       // Only our own messages are shown, so document content cannot leak into them.
       const own = error instanceof Error && error.message.startsWith('The file');
       message = own ? (error as Error).message : 'That did not work. Use an undamaged PDF without a password.';
@@ -49,6 +51,7 @@
     history = [];
     page = 1;
     preview = false;
+    drawing = false;
     return work('Reading on this device…', async () => {
       const data = await source();
       ({ pages, findings, warnings } = await scan(data));
@@ -60,6 +63,16 @@
   function decide(ids: number[], status: Status) {
     history = [...history, findings];
     findings = setStatus(findings, ids, status);
+    discard();
+  }
+
+  function addBox(quad: number[][]) {
+    const id = Math.max(-1, ...findings.map((f) => f.id)) + 1;
+    history = [...history, findings];
+    // A box the person draws is already a decision, so it starts as redact.
+    findings = [...findings, { id, page, kind: 'manual', value: '', start: 0, end: 0, quads: [quad], status: 'redact' }];
+    active = id;
+    drawing = false;
     discard();
   }
 
@@ -112,7 +125,8 @@
     <div class="bar">
       <button onclick={() => { discard(); bytes = undefined; }}>New document</button>
       <button disabled={!history.length || busy} onclick={undo}>Undo</button>
-      <button aria-pressed={preview} onclick={() => (preview = !preview)}>Preview redactions</button>
+      <button aria-pressed={drawing} disabled={busy} onclick={() => { drawing = !drawing; preview = false; }}>Draw box</button>
+      <button aria-pressed={preview} onclick={() => { preview = !preview; drawing = false; }}>Preview redactions</button>
       <button aria-label="Zoom out" onclick={() => (zoom = Math.max(60, zoom - 10))}>−</button>
       <span>{zoom}%</span>
       <button aria-label="Zoom in" onclick={() => (zoom = Math.min(170, zoom + 10))}>+</button>
@@ -142,7 +156,7 @@
         {/each}
       </nav>
       <section class="viewer" aria-label="Document">
-        <div style="width: {zoom}%"><PageView {bytes} {page} {findings} {active} black={preview} onpick={pick} /></div>
+        <div style="width: {zoom}%"><PageView {bytes} {page} {findings} {active} black={preview} onpick={pick} {drawing} ondraw={addBox} /></div>
       </section>
       <FindingsPanel {findings} {active} onpick={pick} ondecide={decide} />
     </div>

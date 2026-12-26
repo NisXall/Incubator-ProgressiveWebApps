@@ -12,7 +12,7 @@
   let filter = $state<'all' | Status>('all');
   const shown = $derived(findings.filter((f) => filter === 'all' || f.status === filter));
   const pending = $derived(pendingIds(findings));
-  const reasons = { email: 'Looks like an email address.', phone: 'Looks like a phone number.', card: 'Passes the card number checksum.' };
+  const reasons = { manual: 'You drew this box.', url: 'Looks like a web address.', date: 'A date that exists on the calendar.', id: 'A number next to an ID label.', email: 'Looks like an email address.', phone: 'Looks like a phone number.', card: 'Passes the card number checksum.' };
 </script>
 
 <aside class="panel" aria-label="Findings">
@@ -28,9 +28,9 @@
     <article class:active={active === f.id}>
       <button class="pick" onclick={() => onpick(f.id)}>
         <small>{f.kind} · page {f.page} · {f.status}</small>
-        <strong>{f.value}</strong>
+        <strong>{f.value || 'Custom area'}</strong>
       </button>
-      <small>{reasons[f.kind]} Found by a rule.</small>
+      <small>{reasons[f.kind]}{f.kind === 'manual' ? '' : ' Found by a rule.'}</small>
       <div class="row">
         <button aria-pressed={f.status === 'redact'} onclick={() => ondecide([f.id], 'redact')}>Redact</button>
         <button aria-pressed={f.status === 'keep'} onclick={() => ondecide([f.id], 'keep')}>Keep</button>

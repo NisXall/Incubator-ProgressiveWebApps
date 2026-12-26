@@ -14,4 +14,9 @@ describe('review', () => {
   });
   it('lists what is still undecided', () => expect(pendingIds(list)).toEqual([0, 2]));
   it('summarises by kind', () => expect(summary(list)).toEqual(['2 emails', '1 card']));
+  it('names drawn boxes properly', () => {
+    const box: Decidable = { id: 3, kind: 'manual', status: 'redact' };
+    expect(summary([box])).toEqual(['1 drawn box']);
+    expect(summary([box, box])).toEqual(['2 drawn boxes']);
+  });
 });

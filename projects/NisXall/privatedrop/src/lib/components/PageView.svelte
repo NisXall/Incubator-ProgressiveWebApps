@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nudge, rectBetween, type Rect } from '#lib/box';
   import { paint, type Finding } from '#lib/pdf';
 
   interface Props {
@@ -8,11 +9,33 @@
     black?: boolean;
     active?: number;
     onpick?: (id: number) => void;
+    drawing?: boolean;
+    ondraw?: (quad: number[][]) => void;
   }
-  let { bytes, page, findings = [], black = false, active, onpick }: Props = $props();
+  let { bytes, page, findings = [], black = false, active, onpick, drawing = false, ondraw }: Props = $props();
   let host: HTMLDivElement;
   let place = $state.raw<(quad: number[][]) => string>();
   let failed = $state(false);
+  let toQuad: ((rect: Rect) => number[][]) | undefined;
+  let draft = $state.raw<Rect>();
+  let from: [number, number] | undefined;
+
+  const point = (e: PointerEvent): [number, number] => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100];
+  };
+  function finish() {
+    // Tiny boxes are accidental clicks.
+    if (draft && toQuad && draft.w >= 0.5 && draft.h >= 0.5) ondraw?.(toQuad(draft));
+    draft = from = undefined;
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') draft = undefined;
+    else if (e.key === 'Enter') finish();
+    else if (e.key.startsWith('Arrow')) draft = draft ? nudge(draft, e.key, e.shiftKey) : { x: 40, y: 45, w: 20, h: 5 };
+    else return;
+    e.preventDefault();
+  }
 
   $effect(() => {
     let stale = false;
@@ -21,6 +44,7 @@
         if (stale) return;
         host.replaceChildren(drawn.canvas);
         place = drawn.place;
+        toQuad = drawn.toQuad;
         failed = false;
       })
       .catch(() => (failed = true));
@@ -31,7 +55,18 @@
 <div class="sheet">
   <div bind:this={host}></div>
   {#if failed}<p role="alert">This page could not be drawn.</p>{/if}
-  {#if !black && onpick && place}
+  {#if drawing && !black}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div class="surface" role="application" tabindex="0"
+      aria-label="Draw a box. Drag with the mouse, or use arrow keys to move, Shift and arrows to resize, Enter to add, Escape to cancel."
+      onkeydown={key}
+      onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); from = point(e); draft = undefined; }}
+      onpointermove={(e) => { if (from) draft = rectBetween(from, point(e)); }}
+      onpointerup={finish}
+      onpointercancel={() => (draft = from = undefined)}>
+      {#if draft}<div class="draft" style="left:{draft.x}%;top:{draft.y}%;width:{draft.w}%;height:{draft.h}%"></div>{/if}
+    </div>
+  {:else if !black && onpick && place}
     {#each findings.filter((f) => f.page === page) as f (f.id)}
       {#each f.quads as quad}
         <button class="mark {f.status}" class:active={active === f.id} style={place(quad)}
@@ -49,5 +84,7 @@
   .pending { border: 2px dashed #9a6400; background: #ffe4a055; }
   .redact { border: 2px solid #111c2d; background: #111c2d66; }
   .keep { border: 2px dotted #1f7a61; background: #b5e3d533; }
+  .surface { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+  .draft { position: absolute; border: 2px dashed #547ed6; background: #b9d0ff66; }
   .active { outline: 3px solid #547ed6; outline-offset: 1px; }
 </style>
