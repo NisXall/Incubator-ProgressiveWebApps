@@ -1,0 +1,7 @@
+node_modules/
+build/
+.svelte-kit/
+dist/
+coverage/
+static/standard_fonts/
+spikes/*/public/standard_fonts/
