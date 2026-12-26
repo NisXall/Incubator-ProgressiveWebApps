@@ -16,6 +16,26 @@ describe('rules', () => {
     ]);
   });
   it('ignores dates, short numbers and over-long numbers', () => {
-    expect(found('2004-03-12, room 12345, 12345678901234567890')).toEqual([]);
+    expect(found('room 12345, 12345678901234567890')).toEqual([]);
+  });
+  it('finds web addresses without the closing full stop', () => {
+    expect(found('See https://example.test/a, www.example.org and linkedin.com/in/asha.')).toEqual([
+      ['url', 'https://example.test/a'], ['url', 'www.example.org'], ['url', 'linkedin.com/in/asha'],
+    ]);
+  });
+  it('finds dates in common formats', () => {
+    for (const d of ['2004-03-12', '12/03/2004', '03/25/2004', '12 March 2004', '1st Aug, 2004', 'March 12, 2004'])
+      expect(found(`Born ${d}.`)).toEqual([['date', d]]);
+  });
+  it('rejects days that do not exist', () => {
+    expect(found('31/02/2004 and 31 April 2004')).toEqual([]);
+  });
+  it('takes only the number after an ID label', () => {
+    expect(found('Student ID: BW-024819')).toEqual([['id', 'BW-024819']]);
+    expect(found('Account 0000 1234 5678')).toEqual([['id', '0000 1234 5678']]);
+    expect(found('Roll No. CS-2023-045')).toEqual([['id', 'CS-2023-045']]);
+  });
+  it('does not treat ordinary words as ID numbers', () => {
+    expect(found('Account holder, Student 2024, Identity card')).toEqual([]);
   });
 });
