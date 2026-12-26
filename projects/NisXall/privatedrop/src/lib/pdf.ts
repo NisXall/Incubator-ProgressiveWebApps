@@ -78,29 +78,31 @@ export async function scan(bytes: Uint8Array) {
   }
 }
 
-/** Draws one page with its findings: solid black when redacted, outlined otherwise. */
-export async function paint(bytes: Uint8Array, n: number, findings: Finding[], scale: number, preview: boolean) {
+/** Draws one page, filling redacted boxes. Preview and export share this. */
+export async function paint(bytes: Uint8Array, n: number, findings: Finding[], scale: number) {
   const task = open(bytes);
   try {
     const page = await (await task.promise).getPage(n);
     const base = page.getViewport({ scale: 1 });
     const { canvas, viewport } = await render(page, Math.min(scale, MAX_SIDE / Math.max(base.width, base.height)));
     const ctx = canvas.getContext('2d')!;
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#c00';
-    for (const f of findings.filter((f) => f.page === n)) {
+    for (const f of findings.filter((f) => f.page === n && f.status === 'redact')) {
       for (const quad of f.quads) {
         ctx.beginPath();
         for (const [x, y] of quad) ctx.lineTo(...(viewport.convertToViewportPoint(x, y) as [number, number]));
         ctx.closePath();
-        if (f.status === 'redact') ctx.fill();
-        else if (preview) {
-          ctx.setLineDash(f.status === 'keep' ? [4, 4] : []);
-          ctx.stroke();
-        }
+        ctx.fill();
       }
     }
-    return { canvas, width: base.width, height: base.height };
+    /** Where a box sits on the drawn page, in percent. */
+    const place = (quad: number[][]) => {
+      const points = quad.map(([x, y]) => viewport.convertToViewportPoint(x, y));
+      const xs = points.map((p) => p[0]);
+      const ys = points.map((p) => p[1]);
+      return `left:${(Math.min(...xs) / viewport.width) * 100}%;top:${(Math.min(...ys) / viewport.height) * 100}%;` +
+        `width:${((Math.max(...xs) - Math.min(...xs)) / viewport.width) * 100}%;height:${((Math.max(...ys) - Math.min(...ys)) / viewport.height) * 100}%`;
+    };
+    return { canvas, width: base.width, height: base.height, place };
   } finally {
     await task.destroy();
   }
@@ -109,7 +111,7 @@ export async function paint(bytes: Uint8Array, n: number, findings: Finding[], s
 export async function exportPdf(bytes: Uint8Array, pages: number, findings: Finding[]) {
   const out = await PDFDocument.create({ updateMetadata: false });
   for (let n = 1; n <= pages; n++) {
-    const { canvas, width, height } = await paint(bytes, n, findings, DPI / 72, false);
+    const { canvas, width, height } = await paint(bytes, n, findings, DPI / 72);
     const png = await out.embedPng(canvas.toDataURL('image/png'));
     out.addPage([width, height]).drawImage(png, { x: 0, y: 0, width, height });
     canvas.width = 0;

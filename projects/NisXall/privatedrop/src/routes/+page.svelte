@@ -1,20 +1,32 @@
 <script lang="ts">
-  import { check, exportPdf, paint, sample, scan, type Finding } from '#lib/pdf';
+  import '../app.css';
+  import FindingsPanel from '#lib/components/FindingsPanel.svelte';
+  import PageView from '#lib/components/PageView.svelte';
+  import { check, exportPdf, sample, scan, type Finding } from '#lib/pdf';
+  import { pendingIds, setStatus, type Status } from '#lib/review';
 
   let bytes = $state.raw<Uint8Array>();
   let pages = $state(0);
-  let findings = $state<Finding[]>([]);
-  let warnings = $state<string[]>([]);
-  let checks = $state<{ name: string; passed: boolean }[]>([]);
+  let findings = $state.raw<Finding[]>([]);
+  let history = $state.raw<Finding[][]>([]);
+  let warnings = $state.raw<string[]>([]);
+  let results = $state.raw<{ name: string; state: 'Passed' | 'Failed' | 'Not run' }[]>([]);
   let link = $state('');
   let message = $state('');
   let busy = $state(false);
-  const pending = $derived(findings.filter((f) => f.status === 'pending').length);
+  let page = $state(1);
+  let zoom = $state(100);
+  let active = $state<number>();
+  let preview = $state(false);
+  let understood = $state(false);
+  const pending = $derived(pendingIds(findings).length);
+  const failed = $derived(results.some((r) => r.state === 'Failed'));
 
   function discard() {
     if (link) URL.revokeObjectURL(link);
     link = '';
-    checks = [];
+    results = [];
+    understood = false;
   }
 
   async function work(label: string, job: () => Promise<void>) {
@@ -24,7 +36,7 @@
       await job();
       message = '';
     } catch (error) {
-      // PDF.js messages are not shown, so nothing from the document can leak into them.
+      // Only our own messages are shown, so document content cannot leak into them.
       const own = error instanceof Error && error.message.startsWith('The file');
       message = own ? (error as Error).message : 'That did not work. Use an undamaged PDF without a password.';
     }
@@ -34,81 +46,122 @@
   function load(source: () => Promise<Uint8Array>) {
     discard();
     bytes = undefined;
-    findings = [];
-    warnings = [];
-    return work('Reading…', async () => {
+    history = [];
+    page = 1;
+    preview = false;
+    return work('Reading on this device…', async () => {
       const data = await source();
-      const result = await scan(data);
-      ({ pages, findings, warnings } = result);
+      ({ pages, findings, warnings } = await scan(data));
+      active = findings[0]?.id;
       bytes = data;
     });
   }
 
-  function set(f: Finding, status: Finding['status']) {
-    f.status = status;
+  function decide(ids: number[], status: Status) {
+    history = [...history, findings];
+    findings = setStatus(findings, ids, status);
     discard();
+  }
+
+  function undo() {
+    findings = history[history.length - 1];
+    history = history.slice(0, -1);
+    discard();
+  }
+
+  function pick(id: number) {
+    active = id;
+    page = findings.find((f) => f.id === id)!.page;
   }
 
   const save = () =>
     work('Building and checking…', async () => {
       discard();
-      const out = await exportPdf(bytes!, pages, $state.snapshot(findings) as Finding[]);
-      checks = await check(out);
-      if (checks.every((c) => c.passed)) link = URL.createObjectURL(new Blob([out.slice()], { type: 'application/pdf' }));
+      const out = await exportPdf(bytes!, pages, findings);
+      const run = await check(out);
+      results = [
+        ...run.map((c) => ({ name: c.name, state: c.passed ? ('Passed' as const) : ('Failed' as const) })),
+        { name: 'Black boxes solid (not built yet)', state: 'Not run' },
+        { name: 'OCR search (not built yet)', state: 'Not run' },
+      ];
+      if (run.every((c) => c.passed)) link = URL.createObjectURL(new Blob([out.slice()], { type: 'application/pdf' }));
     });
-
-  function view(node: HTMLDivElement, args: { n: number; list: Finding[] }) {
-    let latest = 0;
-    async function draw({ n, list }: { n: number; list: Finding[] }) {
-      const turn = ++latest;
-      const { canvas } = await paint(bytes!, n, list, 1.5, true);
-      if (turn === latest) node.replaceChildren(canvas);
-    }
-    void draw(args);
-    return { update: draw };
-  }
 </script>
 
 <svelte:head><title>PrivateDrop: redact a PDF on your device</title></svelte:head>
 
-<main>
-  <h1>PrivateDrop</h1>
-  <p>Early demo. Your file stays in this tab. It only finds emails, phone and card numbers in selectable text, so read every page yourself. You cannot yet draw your own boxes.</p>
-  <p>
-    <label>Open a PDF
-      <input type="file" accept="application/pdf" disabled={busy}
-        onchange={(e) => { const file = e.currentTarget.files?.[0]; if (file) load(async () => new Uint8Array(await file.arrayBuffer())); }} />
-    </label>
-    <button disabled={busy} onclick={() => load(sample)}>Try a made-up sample</button>
-  </p>
-  <p role="status">{message}</p>
+<header>
+  <strong>PrivateDrop</strong>
+  <span>On-device only · early demo</span>
+</header>
 
-  {#if bytes}
-    {#each warnings as warning}<p><strong>{warning}</strong></p>{/each}
-    <h2>{findings.length} found</h2>
-    <ul>
-      {#each findings as f (f.id)}
-        <li>
-          {f.kind} on page {f.page}: <code>{f.value}</code>
-          <button disabled={busy} aria-pressed={f.status === 'redact'} onclick={() => set(f, 'redact')}>Redact</button>
-          <button disabled={busy} aria-pressed={f.status === 'keep'} onclick={() => set(f, 'keep')}>Keep</button>
-        </li>
-      {/each}
-    </ul>
-    <button disabled={busy || pending > 0} onclick={save}>Export new PDF</button>
-    {#if pending}<span>Decide on {pending} more first.</span>{/if}
-    {#each checks as c}<p>{c.passed ? 'Passed' : 'Failed'}: {c.name}</p>{/each}
-    {#if link}<p>No leaks found by these checks. <a href={link} download="redacted.pdf">Download redacted.pdf</a></p>{/if}
-    {#each { length: pages } as _, i}
-      <div class="page" use:view={{ n: i + 1, list: $state.snapshot(findings) as Finding[] }}></div>
-    {/each}
+<main>
+  {#if !bytes}
+    <section class="panel start">
+      <h1>Share documents, not your private information.</h1>
+      <p>Your file stays on this device. You decide what gets removed.</p>
+      <label>Open a PDF
+        <input type="file" accept="application/pdf" disabled={busy}
+          onchange={(e) => { const file = e.currentTarget.files?.[0]; if (file) load(async () => new Uint8Array(await file.arrayBuffer())); }} />
+      </label>
+      <button class="action" disabled={busy} onclick={() => load(sample)}>Try a made-up sample</button>
+      <p><small>Finds only emails, phone and card numbers in selectable text.</small></p>
+      <p role="status">{message}</p>
+    </section>
+  {:else}
+    <div class="bar">
+      <button onclick={() => { discard(); bytes = undefined; }}>New document</button>
+      <button disabled={!history.length || busy} onclick={undo}>Undo</button>
+      <button aria-pressed={preview} onclick={() => (preview = !preview)}>Preview redactions</button>
+      <button aria-label="Zoom out" onclick={() => (zoom = Math.max(60, zoom - 10))}>−</button>
+      <span>{zoom}%</span>
+      <button aria-label="Zoom in" onclick={() => (zoom = Math.min(170, zoom + 10))}>+</button>
+      <button class="action" disabled={busy || pending > 0} onclick={save}>Export and check</button>
+      <span role="status">{message || (pending ? `${pending} left to decide` : '')}</span>
+    </div>
+    {#each warnings as warning}<p class="panel"><strong>{warning}</strong></p>{/each}
+
+    {#if results.length}
+      <section class="panel">
+        <h2>{failed ? 'A check failed' : 'Some checks were not run'}</h2>
+        <ul>{#each results as r}<li><strong>{r.state}</strong>: {r.name}</li>{/each}</ul>
+        {#if link}
+          <label><input type="checkbox" bind:checked={understood} /> I understand that two checks were not run.</label>
+          {#if understood}<p><a class="action" href={link} download="redacted.pdf">Download redacted.pdf</a></p>{/if}
+        {/if}
+      </section>
+    {/if}
+
+    <div class="layout">
+      <nav class="panel thumbs" aria-label="Pages">
+        {#each { length: pages } as _, i}
+          <button aria-current={page === i + 1 ? 'page' : undefined} onclick={() => (page = i + 1)}>
+            <PageView {bytes} page={i + 1} />
+            Page {i + 1} · {findings.filter((f) => f.page === i + 1).length} found
+          </button>
+        {/each}
+      </nav>
+      <section class="viewer" aria-label="Document">
+        <div style="width: {zoom}%"><PageView {bytes} {page} {findings} {active} black={preview} onpick={pick} /></div>
+      </section>
+      <FindingsPanel {findings} {active} onpick={pick} ondecide={decide} />
+    </div>
   {/if}
 </main>
 
 <style>
-  :global(:root) { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  main { max-width: 48rem; margin: auto; padding: 1rem; }
-  li { margin-block: 0.5rem; overflow-wrap: anywhere; }
-  button[aria-pressed='true'] { font-weight: 700; outline: 3px solid; }
-  .page :global(canvas) { max-width: 100%; height: auto; border: 1px solid; margin-top: 1rem; }
+  header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding: 0.8rem 1.2rem; background: white; border-bottom: 1px solid var(--line); }
+  main { padding: 1rem; display: grid; gap: 0.8rem; }
+  .start { max-width: 36rem; margin: 2rem auto; display: grid; gap: 1rem; text-align: center; justify-items: center; }
+  .bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .layout { display: grid; gap: 0.8rem; grid-template-columns: 10rem minmax(0, 1fr) 21rem; align-items: start; }
+  .thumbs { display: grid; gap: 0.6rem; max-height: 75vh; overflow: auto; }
+  .thumbs button { padding: 0.4rem; }
+  .thumbs button[aria-current] { border: 2px solid var(--mint); }
+  .viewer { overflow: auto; max-height: 80vh; background: #e9eef5; border-radius: 12px; padding: 1rem; }
+  .viewer > div { margin: auto; }
+  @media (max-width: 60rem) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .thumbs { grid-auto-flow: column; grid-auto-columns: 7rem; }
+  }
 </style>
