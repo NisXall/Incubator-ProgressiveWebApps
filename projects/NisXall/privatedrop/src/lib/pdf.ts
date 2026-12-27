@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { Rect } from './box';
+import { covering, type PageText } from './find';
 import { detect, type Match } from './rules';
 import { corners, splitRun } from './words';
 
@@ -11,7 +12,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const DPI = 200;
 const MAX_SIDE = 4000;
 
-export interface Finding extends Omit<Match, 'kind'> { kind: Match['kind'] | 'manual'; id: number; page: number; quads: number[][][]; status: 'pending' | 'redact' | 'keep' }
+export interface Finding extends Omit<Match, 'kind'> { kind: Match['kind'] | 'manual' | 'custom'; id: number; page: number; quads: number[][][]; status: 'pending' | 'redact' | 'keep' }
 
 const open = (bytes: Uint8Array) =>
   pdfjs.getDocument({
@@ -37,6 +38,7 @@ export async function scan(bytes: Uint8Array) {
     if (doc.numPages > MAX_PAGES) throw new Error('The file has more than 20 pages.');
     const findings: Finding[] = [];
     const warnings: string[] = [];
+    const texts: PageText[] = [];
     const ruler = document.createElement('canvas').getContext('2d')!;
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -62,8 +64,9 @@ export async function scan(bytes: Uint8Array) {
           last = along(word.x1);
         }
       }
+      texts.push({ text, words });
       for (const m of detect(text)) {
-        const quads = words.filter((w) => w.start < m.end && w.end > m.start).map((w) => w.quad);
+        const quads = covering(words, m.start, m.end);
         findings.push({ ...m, id: findings.length, page: n, quads, status: 'pending' });
       }
       const ops = (await page.getOperatorList()).fnArray;
@@ -73,7 +76,7 @@ export async function scan(bytes: Uint8Array) {
       if ((await page.getAnnotations()).some((x) => x.subtype !== 'Link'))
         warnings.push(`Page ${n} has form fields or notes. They were not scanned.`);
     }
-    return { pages: doc.numPages, findings, warnings };
+    return { pages: doc.numPages, findings, warnings, texts };
   } finally {
     await task.destroy();
   }
@@ -152,7 +155,7 @@ export async function sample() {
   const doc = await PDFDocument.create();
   const page = doc.addPage([500, 300]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  ['Sample statement (all details are invented)', 'Email: asha@example.test', 'Phone: +977 980-0000000', 'Card: 4111 1111 1111 1111', 'Born: 12 March 2004', 'Student ID: XY-000111', 'Web: https://example.test/asha']
-    .forEach((line, i) => page.drawText(line, { x: 40, y: 260 - i * 34, size: 14, font }));
+  ['Sample statement (all details are invented)', 'Name: Asha Example', 'Email: asha@example.test', 'Phone: +977 980-0000000', 'Card: 4111 1111 1111 1111', 'Born: 12 March 2004', 'Student ID: XY-000111', 'Web: https://example.test/asha']
+    .forEach((line, i) => page.drawText(line, { x: 40, y: 270 - i * 32, size: 14, font }));
   return doc.save();
 }

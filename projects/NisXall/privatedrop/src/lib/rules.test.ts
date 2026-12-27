@@ -38,4 +38,10 @@ describe('rules', () => {
   it('does not treat ordinary words as ID numbers', () => {
     expect(found('Account holder, Student 2024, Identity card')).toEqual([]);
   });
+  it('takes a name from a Name label and stops at the next label', () => {
+    expect(found('Full Name: Asha Example Account holder')).toEqual([['person', 'Asha Example']]);
+  });
+  it('ignores file names and lower-case text after the label', () => {
+    expect(found('File name: Report and name: not given')).toEqual([]);
+  });
 });

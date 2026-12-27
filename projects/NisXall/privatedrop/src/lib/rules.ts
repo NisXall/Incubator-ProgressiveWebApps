@@ -1,6 +1,6 @@
 import { isDate } from './dates';
 
-export type RuleKind = 'email' | 'url' | 'card' | 'id' | 'date' | 'phone';
+export type RuleKind = 'person' | 'email' | 'url' | 'card' | 'id' | 'date' | 'phone';
 export interface Match { kind: RuleKind; value: string; start: number; end: number }
 
 export function luhn(digits: string): boolean {
@@ -16,10 +16,14 @@ export function luhn(digits: string): boolean {
 const ID_LABEL = String.raw`(?:(?:ID|Account|Acct|Passport|Licen[cs]e)(?:\s*(?:No\.?|Number|ID))?|(?:Student|Employee|Roll|Registration)\s*(?:No\.?|Number|ID))`;
 const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?`;
 
+// A capitalised word that is not the next column's label.
+const NAME_WORD = String.raw`(?!(?:ID|Account|Email|Phone|Date|DOB|Born|Address|Roll)(?![\p{L}]))\p{Lu}[\p{L}'.-]*`;
+
 const count = (s: string) => s.replace(/\D/g, '').length;
 
 /** A group named "v" marks the private part, so a label such as "ID:" stays visible. */
 const RULES: [RuleKind, RegExp, (value: string) => boolean][] = [
+  ['person', new RegExp(String.raw`(?<!(?:File|User|file|user) )\b(?:Name|NAME|name)\s*:\s*(?<v>${NAME_WORD}(?: ${NAME_WORD}){0,3})`, 'dgu'), () => true],
   ['email', /[\w.%+-]+@[\w-]+(\.[\w-]+)+/dg, () => true],
   ['url', /\b(?:https?:\/\/|www\.|(?:[\w-]+\.)+(?:com|org|net|io|edu|dev|in|np)\/)[^\s<>"]*[^\s<>".,;:)\]]/dgi, () => true],
   ['card', /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/dg, (v) => luhn(v.replace(/\D/g, ''))],

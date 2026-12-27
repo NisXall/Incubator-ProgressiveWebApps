@@ -5,3 +5,7 @@ dist/
 coverage/
 static/standard_fonts/
 spikes/*/public/standard_fonts/
+gsoc.md
+spec.md
+prompts/
+

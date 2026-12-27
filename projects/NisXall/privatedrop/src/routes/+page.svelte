@@ -3,12 +3,14 @@
   import FindingsPanel from '#lib/components/FindingsPanel.svelte';
   import PageView from '#lib/components/PageView.svelte';
   import { check, exportPdf, sample, scan, type Finding } from '#lib/pdf';
+  import { findText, type PageText } from '#lib/find';
   import { pendingIds, setStatus, type Status } from '#lib/review';
 
   let bytes = $state.raw<Uint8Array>();
   let pages = $state(0);
   let findings = $state.raw<Finding[]>([]);
   let history = $state.raw<Finding[][]>([]);
+  let texts = $state.raw<PageText[]>([]);
   let warnings = $state.raw<string[]>([]);
   let results = $state.raw<{ name: string; state: 'Passed' | 'Failed' | 'Not run' }[]>([]);
   let link = $state('');
@@ -54,7 +56,7 @@
     drawing = false;
     return work('Reading on this device…', async () => {
       const data = await source();
-      ({ pages, findings, warnings } = await scan(data));
+      ({ pages, findings, warnings, texts } = await scan(data));
       active = findings[0]?.id;
       bytes = data;
     });
@@ -74,6 +76,18 @@
     active = id;
     drawing = false;
     discard();
+  }
+
+  function find(query: string) {
+    let id = Math.max(-1, ...findings.map((f) => f.id));
+    const added: Finding[] = findText(texts, query, findings).map((hit) => ({ ...hit, id: ++id, kind: 'custom', status: 'pending' }));
+    if (added.length) {
+      history = [...history, findings];
+      findings = [...findings, ...added];
+      pick(added[0].id);
+      discard();
+    }
+    return added.length;
   }
 
   function undo() {
@@ -158,7 +172,7 @@
       <section class="viewer" aria-label="Document">
         <div style="width: {zoom}%"><PageView {bytes} {page} {findings} {active} black={preview} onpick={pick} {drawing} ondraw={addBox} /></div>
       </section>
-      <FindingsPanel {findings} {active} onpick={pick} ondecide={decide} />
+      <FindingsPanel {findings} {active} onpick={pick} ondecide={decide} onfind={find} />
     </div>
   {/if}
 </main>
